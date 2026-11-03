@@ -1,20 +1,194 @@
 # Notes Transcriber
 
-Converts handwritten GoodNotes PDFs into InDesign-ready plain text. Each page is sent to the LLM on its own and shown next to the original page.
+I built this to turn our handwritten GoodNotes PDFs into plain text that can go straight into InDesign.
+You upload a PDF, every page is sent to a vision LLM on its own, and the transcript shows up page by
+page right next to the original page, so you can check it, fix it and download it.
 
-## Run
+It works with OpenAI, Gemini or Claude. You only change the API key in `.env`, nothing in the code.
+
+---
+
+## Running it
 
 ```bash
-cp .env.example .env     # then paste an OpenAI, Gemini or Claude key into LLM_API_KEY
-./run.sh                 # http://localhost:8080
+cp .env.example .env     # paste an OpenAI, Gemini or Claude key into LLM_API_KEY
+./run.sh                 # opens on http://localhost:8080
 ```
 
-`run.sh` creates `.venv` and installs `backend/requirements.txt` on first run (Python 3.9+).
-Set `LLM_PROVIDER=mock` to try the app without an API key. The mock provider echoes the GoodNotes text layer instead of calling a model.
+The first run creates `.venv` and installs `backend/requirements.txt` (Python 3.9+).
+If you just want to click around without a key, set `LLM_PROVIDER=mock`.
 
-### Switching between OpenAI, Gemini and Claude
+---
 
-With `LLM_PROVIDER=auto` (the default), the provider is picked from the key in `LLM_API_KEY`, and the model from that provider's own line. To switch, paste a different key and restart.
+## How it works, from upload to download
+
+This is the full path a PDF takes through the app.
+
+```mermaid
+flowchart TD
+    A(["User drops a PDF in the browser"]) --> B["POST /api/jobs"]
+    B --> C{"Is it a PDF<br/>under MAX_UPLOAD_MB?"}
+    C -- no --> C1["Error shown in the UI<br/>job folder deleted"]
+    C -- yes --> D["New job: random job id<br/>folder data/jobs/job_id/<br/>PDF saved as source.pdf"]
+    D --> E["PyMuPDF reads the page sizes<br/>status.json gets one entry per page"]
+    E --> F["Browser opens the live event stream<br/>GET /api/jobs/id/events"]
+    E --> G["Pipeline starts the job"]
+
+    subgraph PREP ["Preparation, one page at a time"]
+        G --> H["Render page to an image<br/>200 DPI, JPEG 90"]
+        H --> I{"Blank page?"}
+        I -- yes --> I1["Page marked blank<br/>no LLM call"]
+        I -- no --> J["Image saved to pages/<br/>page queued"]
+    end
+
+    J --> K["Wait for a slot<br/>per-job limit, then global limit"]
+
+    subgraph LLM ["One LLM call per page"]
+        K --> L["System prompt + this page's image<br/>no chat history"]
+        L --> M["OpenAI / Gemini / Claude"]
+        M --> N{"What came back?"}
+    end
+
+    N -- "text" --> O["clean_output: strip markdown,<br/>bullets, page footers"]
+    O --> P["Saved to results/pNNN.txt<br/>page done"]
+    N -- "cut off at the token limit" --> Q["Split the page at its emptiest row<br/>retry as top + bottom halves"]
+    Q --> K
+    N -- "rate limit, overload,<br/>empty answer" --> R["Wait with backoff<br/>or as long as the API asks"]
+    R --> S{"Attempts left?"}
+    S -- yes --> K
+    S -- no --> T["Page failed<br/>error shown on the page"]
+    N -- "bad key, no quota,<br/>unknown model" --> T
+
+    P --> U["Event pushed to the browser"]
+    I1 --> U
+    T --> U
+    U --> V["UI updates that page:<br/>image left, text right,<br/>coloured Table / Image / Flowchart / Mindmap tags"]
+    V --> W{"Reviewer happy?"}
+    W -- "edit text" --> X["PUT .../text<br/>saved as pNNN.edited.txt"]
+    W -- "retry page" --> K
+    X --> V
+    W -- yes --> Y{"All pages finished?"}
+    Y -- yes --> Z["Download menu unlocks"]
+    Z --> Z1["Comparison PDF<br/>original page next to its text"]
+    Z --> Z2["Plain text / Markdown / JSON<br/>all pages in order"]
+```
+
+A few things I made sure of along the way:
+
+- **Every page ends up done, blank or failed.** A job only says "completed" once every page has reached
+  one of those, so a transcript can never quietly stop halfway.
+- **Users never see each other's work.** Every upload gets its own job id and folder, each LLM call
+  carries only one page, and there is no shared state between jobs.
+- **One big PDF can't block everyone else.** Each job can only use `PER_JOB_CONCURRENCY` slots out of the
+  `GLOBAL_CONCURRENCY` total, so pages from different uploads take turns.
+- **Restarts are safe.** Unfinished jobs carry on when the server starts again, and old jobs are deleted
+  after `JOB_TTL_HOURS`.
+
+---
+
+## Backend architecture
+
+```mermaid
+flowchart LR
+    subgraph BROWSER ["Browser - frontend/"]
+        UI["index.html + app.js<br/>upload, page viewer,<br/>editor, download menu"]
+    end
+
+    subgraph API ["FastAPI app - main.py"]
+        R1["REST routes<br/>jobs, pages, retry,<br/>edit, download"]
+        R2["Server-sent events<br/>live page updates"]
+        R3["Static files + no-cache<br/>middleware"]
+        R4["Cleanup loop<br/>deletes expired jobs"]
+    end
+
+    subgraph PIPE ["Pipeline - worker.py"]
+        P1["Prepare task<br/>renders pages in order"]
+        P2["Page tasks<br/>one asyncio task per page"]
+        P3["Semaphores<br/>per job + global"]
+        P4["Retry logic<br/>backoff, split on cut-off"]
+    end
+
+    subgraph PRE ["Preprocess - preprocess.py"]
+        X1["PyMuPDF render<br/>Pillow encode<br/>blank detection<br/>page splitting"]
+    end
+
+    subgraph PROMPT ["Prompt - prompt.py"]
+        Y1["System prompt<br/>formatting + deletion rules"]
+        Y2["clean_output<br/>safety net"]
+    end
+
+    subgraph PROV ["Providers - llm.py"]
+        L0["make_provider<br/>picks one from the key"]
+        L1["OpenAI / vLLM"]
+        L2["Gemini REST"]
+        L3["Claude SDK"]
+        L4["Mock, for testing"]
+    end
+
+    subgraph STORE ["JobStore - store.py"]
+        S1["status.json per job<br/>atomic writes"]
+        S2["Subscribers<br/>event queues"]
+    end
+
+    subgraph DISK ["data/jobs/job_id/"]
+        D1["source.pdf<br/>pages/ hints/ results/"]
+    end
+
+    EXP["export.py<br/>Comparison PDF"]
+
+    UI -- "HTTP" --> R1
+    R2 -- "SSE" --> UI
+    R3 --> UI
+    R1 --> PIPE
+    R1 --> STORE
+    R1 --> EXP
+    P1 --> X1
+    P2 --> P3 --> L0
+    L0 --> L1 & L2 & L3 & L4
+    P2 --> Y1
+    P2 --> Y2
+    PIPE --> STORE
+    STORE --> D1
+    S2 --> R2
+    R4 --> STORE
+    EXP --> D1
+```
+
+What each part does:
+
+| File | Job |
+|---|---|
+| `backend/app/main.py` | The FastAPI app: routes, the event stream, serving the frontend, and the cleanup loop. |
+| `backend/app/worker.py` | The `Pipeline`. It renders pages, schedules one task per page, enforces the concurrency limits, and decides when to retry, split or give up. |
+| `backend/app/preprocess.py` | PDF to image (PyMuPDF), JPEG/PNG encoding, blank-page check, and cutting a page into two halves. |
+| `backend/app/llm.py` | One class per provider behind the same `transcribe(image, text)` call. Each one maps its own errors to "retry" or "give up". |
+| `backend/app/prompt.py` | The system prompt with all the formatting and deletion rules, plus `clean_output`. |
+| `backend/app/store.py` | Jobs on disk: `status.json`, page results, manual edits, and the queues that feed the event stream. |
+| `backend/app/export.py` | Builds the Comparison PDF. Long text flows into two columns or continues on extra sheets, instead of shrinking the font. |
+| `backend/app/config.py` | Reads `.env` and works out the provider from the key. |
+| `backend/tools/run_pdf.py` | Runs a PDF from the command line, which I use for comparing settings. |
+| `frontend/` | Plain HTML, CSS and JavaScript. No build step. |
+
+Each job lives in its own folder:
+
+```
+data/jobs/<job_id>/
+├── source.pdf          the uploaded file
+├── status.json         job + page states, token usage
+├── pages/p001.jpg      what the LLM sees
+├── hints/p001.txt      GoodNotes text layer (only used if the hint is on)
+└── results/p001.txt    the transcript (p001.edited.txt after a manual edit)
+```
+
+The queue and semaphores live in one process, so I run a single uvicorn worker (that's what `run.sh`
+does). To scale past one process, the in-process queue would have to move to something like Redis.
+
+---
+
+## Switching between OpenAI, Gemini and Claude
+
+With `LLM_PROVIDER=auto` (the default), the provider comes from the key and the model from that
+provider's line in `.env`. To switch, paste a different key and restart.
 
 | Key starts with | Provider | Model setting | Default |
 |---|---|---|---|
@@ -22,83 +196,66 @@ With `LLM_PROVIDER=auto` (the default), the provider is picked from the key in `
 | `AIza` or `AQ.` | Gemini (AI Studio) | `GEMINI_MODEL` | `gemini-3.8-flash` |
 | `sk-ant-` | Claude | `CLAUDE_MODEL` | `claude-opus-5-5` |
 
-- `LLM_REASONING_EFFORT` (low / medium / high) is sent as `reasoning_effort` to OpenAI, `thinkingLevel` to Gemini and `output_config.effort` to Claude.
-- `LLM_TEMPERATURE` is ignored for Claude, whose current models reject it. Leave it empty for Gemini 3 and gpt-5.x.
-- Each provider's errors map onto the same retry rules. Rate limits and overload are retried, waiting as long as the API asks (up to 60 s). Bad keys, unknown models and empty balances fail at once. A Gemini free-tier key gets no quota at all for Pro models, so those pages fail with a message saying so.
-- Claude Opus 5.5 requests opt into Anthropic's server-side refusal fallback (`fallbacks: "default"`).
+- `LLM_REASONING_EFFORT` (low / medium / high) is sent as `reasoning_effort` to OpenAI, `thinkingLevel`
+  to Gemini and `effort` to Claude.
+- Rate limits and overload are retried, waiting as long as the API asks (up to 60 s). A bad key, an
+  unknown model or an empty balance fails straight away with a clear message.
+- A free-tier Gemini key has no quota for the Pro models, so stick to Flash there.
+- For a self-hosted model, use `LLM_PROVIDER=vllm` with `LLM_BASE_URL` and `LLM_MODEL`.
 
-Using vLLM instead of OpenAI:
-
-```
-LLM_PROVIDER=vllm
-LLM_BASE_URL=http://<gpu-host>:8000/v1
-LLM_MODEL=Qwen/Qwen2.5-VL-7B-Instruct
-```
-
-## How it works
-
-```
-Browser ──upload──▶ FastAPI POST /api/jobs ──▶ job_id (UUID), data/jobs/{job_id}/
-                         │
-                         ▼
-                 Page preprocessor (PyMuPDF, 200 DPI JPEG, text-layer hint, blank detection)
-                         │  one task per page
-                         ▼
-                 Per-job gate (PER_JOB_CONCURRENCY) ─▶ Global gate (GLOBAL_CONCURRENCY)
-                         │
-                         ▼
-                 LLM call: system prompt + ONE page image, no history
-                         │
-                 validate ─┬─ ok ──────────────▶ save results/pNNN.txt, push SSE event
-                           ├─ 429/5xx/empty ───▶ back off, retry (MAX_ATTEMPTS)
-                           ├─ cut off (length) ▶ split page at the emptiest row, retry as 2 halves
-                           └─ gave up ─────────▶ page "failed", Retry button in UI
-```
-
-**User isolation.** Every upload is its own job with its own folder, and the browser only talks to `/api/jobs/{its job_id}`. LLM requests are stateless, there are no module-level result variables and no shared caches.
-
-**Completeness.** A page always ends as `done`, `blank` or `failed`. The job reports `completed` only when every page has ended, and downloads are built from all page files in page order.
-
-**Server restarts.** Unfinished jobs resume on startup, and jobs are deleted after `JOB_TTL_HOURS`.
-
-Run a single uvicorn worker (as `run.sh` does). The queue and semaphores live in that process. To scale beyond one process, swap the in-process queue for Redis (arq/RQ).
+---
 
 ## Output format
 
-The format is defined in [backend/app/prompt.py](backend/app/prompt.py). It keeps the rules of the previous transcriber: plain text, `<Table>` column by column, `<Image caption>`, `<Flowchart>`, ` : ` colon spacing, and no bullets, markdown or LaTeX. These defaults were added:
+The rules live in [backend/app/prompt.py](backend/app/prompt.py). In short:
 
-- Editorial and ID notes are **omitted, not applied**. This includes "Note to ID", "Put this 1st in table", "Change to …", "Add here" and "Screenshot from … pg …".
-- A large X drawn over a table column, box or image deletes that whole region.
-- Green highlighter behind content counts as content. Only green-ink notes are dropped.
-- Video timestamps (`00:16:12`) are kept. Source page references (`pg : 28`) are dropped.
-- Recommended OpenAI setup: `OPENAI_MODEL=gpt-5.5`, `LLM_REASONING_EFFORT=medium`, empty `LLM_TEMPERATURE`, `LLM_MAX_OUTPUT_TOKENS=16000`. `gpt-4.1` missed most strikethroughs in testing.
-- Pasted textbook screenshots are transcribed like handwriting.
-- Side-by-side blocks are read left block first, then right.
-- A `clean_output` safety net strips code fences, `#` headings, `**` and leading bullet characters. It never rewrites content.
-- `<Mindmap>`: each coloured box is one block, written line by line, with one blank line between boxes, top-to-bottom and left-to-right.
+- Plain text only: no markdown, bullets or LaTeX. Colons get a space on both sides (`Origin : Tubercle`).
+- `<Table>` is written column by column, one cell item per line, with a blank line between columns.
+- `<Image caption>` is only for real pictures and their labels.
+- `<Flowchart>` and `<Mindmap>` are written box by box, top to bottom and left to right.
+- Anything struck through, scribbled over or X-ed out is left out, whatever the pen colour. A word
+  written above a struck word replaces it in that same spot.
+- Notes for the editor ("Replace with table on next page", "Note to ID") are left out, together with
+  the block they point at.
+- Text is copied exactly: spelling, letter case, brackets, symbols (γ, ≥, ±) and abbreviations like
+  PYQ, C/F and C/I.
+- Printed page numbers, running headers and footers are dropped. Video timestamps are kept.
 
-### Reviewer fixes (2026-11-01, from comments on the Carbohydrates Part 2 export)
+---
 
-| Comment | Change in the prompt |
-|---|---|
-| Crossed-out content was transcribed (pages 2, 3, 8), including crossed-out list numbers | Strike rules now cover single words, step chains, table cells, struck list numbers and looping scribbles, with a re-check before each line |
-| Spelling changed, "PYQ" read as "PUB Subs", "C/F" written as "CF", brackets dropped | New rule: copy exactly, no spelling corrections, keep slashes and brackets, known abbreviations listed |
-| Extra semicolon changed the structure | No punctuation that is not on the page |
-| A continuation line was tagged `<Image caption>` | `<Image caption>` only for pictures and their labels |
-| Table cell items joined with semicolons | Items inside a cell are now written one per line |
-| Font size changes on long pages of the side-by-side PDF | Left as is: the export shrinks long text so each page stays on one sheet |
+## Settings I landed on, and why
+
+I tried a lot of combinations on real notes. This is what stuck:
+
+| Setting | Value | Why |
+|---|---|---|
+| `OPENAI_MODEL` | `gpt-5.5` | `gpt-4.1` missed most strikethroughs. |
+| `LLM_REASONING_EFFORT` | `medium` | `low` is faster but broke a table's column order on a dense page. |
+| `USE_TEXT_LAYER_HINT` | `false` | The GoodNotes text layer leaked text hidden under stickers, and turning it off actually scored better. |
+| `RENDER_DPI` / `IMAGE_FORMAT` | `200` / `jpeg` | 200 vs 300 DPI and JPEG vs PNG made no real difference. OpenAI scales every page to the same size anyway (identical input tokens). |
+| `SPLIT_MODE` | `auto` | Always splitting reads tiny marks better, but it cuts mindmaps and flowcharts in half and costs about 65% more tokens. `auto` only splits when the answer gets cut off. |
+
+The main thing still hard for the model is very small marks, like a single slash through "at" or the bar
+under ≥. Once the page is scaled down, these are only a pixel or two wide.
+
+---
 
 ## API
 
-| Method | Path | |
+| Method | Path | What it does |
 |---|---|---|
-| POST | `/api/jobs` | upload PDF (multipart `file`) |
-| GET | `/api/jobs/{id}` | job + all pages |
-| GET | `/api/jobs/{id}/events` | server-sent events (snapshot, then page/job updates) |
-| GET | `/api/jobs/{id}/pages/{n}/image` | rendered page |
-| POST | `/api/jobs/{id}/pages/{n}/retry` | re-run one page |
-| PUT | `/api/jobs/{id}/pages/{n}/text` | save a manual edit `{"text": "..."}` |
-| GET | `/api/jobs/{id}/download?format=txt\|md\|json` | full transcript |
+| GET | `/api/info` | Provider and model in use |
+| POST | `/api/jobs` | Upload a PDF (multipart field `file`) |
+| GET | `/api/jobs/{id}` | Job with all its pages |
+| DELETE | `/api/jobs/{id}` | Delete a job |
+| GET | `/api/jobs/{id}/events` | Live updates (server-sent events) |
+| GET | `/api/jobs/{id}/pages/{n}/image` | The rendered page |
+| POST | `/api/jobs/{id}/pages/{n}/retry` | Re-run one page |
+| POST | `/api/jobs/{id}/retry-failed` | Re-run every failed page |
+| PUT | `/api/jobs/{id}/pages/{n}/text` | Save a manual edit `{"text": "..."}` |
+| GET | `/api/jobs/{id}/download?format=pdf\|txt\|md\|json` | Comparison PDF or the full transcript |
+
+---
 
 ## Tests
 
@@ -106,11 +263,13 @@ The format is defined in [backend/app/prompt.py](backend/app/prompt.py). It keep
 cd backend && ../.venv/bin/python -m pytest -q
 ```
 
-The tests use a scripted provider with no network access. They cover:
+The tests use a scripted fake provider, so they don't need a key or the internet. They cover:
 
-- two concurrent jobs never mixing content;
-- rate limits and empty responses being retried until every page completes;
-- cut-off output being retried as two halves;
-- a permanent error failing only its own page;
+- two jobs running at once without mixing content;
+- retries after rate limits and empty answers;
+- splitting a page when the output gets cut off;
+- one bad page not failing the rest;
+- provider detection and error mapping for OpenAI, Gemini and Claude;
 - output clean-up;
+- the Comparison PDF layout;
 - the HTTP API end to end.
