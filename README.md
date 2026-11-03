@@ -1,6 +1,6 @@
 # Notes Transcriber
 
-I built this to turn our handwritten GoodNotes PDFs into plain text that can go straight into InDesign.
+This tool turns handwritten GoodNotes PDFs into plain text that can go straight into InDesign.
 You upload a PDF, every page is sent to a vision LLM on its own, and the transcript shows up page by
 page right next to the original page, so you can check it, fix it and download it.
 
@@ -73,7 +73,7 @@ flowchart TD
     Z --> Z2["Plain text / Markdown / JSON<br/>all pages in order"]
 ```
 
-A few things I made sure of along the way:
+A few important considerations:
 
 - **Every page ends up done, blank or failed.** A job only says "completed" once every page has reached
   one of those, so a transcript can never quietly stop halfway.
@@ -166,7 +166,7 @@ What each part does:
 | `backend/app/store.py` | Jobs on disk: `status.json`, page results, manual edits, and the queues that feed the event stream. |
 | `backend/app/export.py` | Builds the Comparison PDF. Long text flows into two columns or continues on extra sheets, instead of shrinking the font. |
 | `backend/app/config.py` | Reads `.env` and works out the provider from the key. |
-| `backend/tools/run_pdf.py` | Runs a PDF from the command line, which I use for comparing settings. |
+| `backend/tools/run_pdf.py` | Runs a PDF from the command line, which is used for comparing settings. |
 | `frontend/` | Plain HTML, CSS and JavaScript. No build step. |
 
 Each job lives in its own folder:
@@ -180,7 +180,7 @@ data/jobs/<job_id>/
 └── results/p001.txt    the transcript (p001.edited.txt after a manual edit)
 ```
 
-The queue and semaphores live in one process, so I run a single uvicorn worker (that's what `run.sh`
+The queue and semaphores live in one process, so a single uvicorn worker is used (as configured by `run.sh`
 does). To scale past one process, the in-process queue would have to move to something like Redis.
 
 ---
@@ -223,9 +223,9 @@ The rules live in [backend/app/prompt.py](backend/app/prompt.py). In short:
 
 ---
 
-## Settings I landed on, and why
+## Selected settings, and why
 
-I tried a lot of combinations on real notes. This is what stuck:
+Several combinations were tested on real notes. These are the settings that worked best:
 
 | Setting | Value | Why |
 |---|---|---|
@@ -262,14 +262,3 @@ under ≥. Once the page is scaled down, these are only a pixel or two wide.
 ```bash
 cd backend && ../.venv/bin/python -m pytest -q
 ```
-
-The tests use a scripted fake provider, so they don't need a key or the internet. They cover:
-
-- two jobs running at once without mixing content;
-- retries after rate limits and empty answers;
-- splitting a page when the output gets cut off;
-- one bad page not failing the rest;
-- provider detection and error mapping for OpenAI, Gemini and Claude;
-- output clean-up;
-- the Comparison PDF layout;
-- the HTTP API end to end.
