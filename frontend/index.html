@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Notes Transcriber</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css?v=5">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./" id="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span>Notes Transcriber</span>
+    </a>
+  </header>
+
+  <main>
+    <!-- Upload view -->
+    <section id="upload-view" class="upload-view">
+      <h1>Handwritten notes to InDesign-ready text</h1>
+      <p class="lede">Upload a GoodNotes PDF. Each page is transcribed on its own and shown next to the original.</p>
+
+      <label class="dropzone" id="dropzone" for="file-input">
+        <input type="file" id="file-input" accept="application/pdf,.pdf" hidden>
+        <span class="drop-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+        </span>
+        <span class="drop-title">Drop a PDF here or <span class="link">choose a file</span></span>
+        <span class="drop-sub" id="drop-sub">PDF only</span>
+      </label>
+
+      <div class="upload-progress" id="upload-progress" hidden>
+        <div class="upload-progress-label"><span id="upload-name"></span><span id="upload-pct">0%</span></div>
+        <div class="bar"><div class="bar-fill" id="upload-bar"></div></div>
+      </div>
+      <p class="error-msg" id="upload-error" role="alert" hidden></p>
+    </section>
+
+    <!-- Job view -->
+    <section id="job-view" class="job-view" hidden>
+      <div class="toolbar" id="toolbar">
+        <div class="toolbar-main">
+          <div class="file-info">
+            <h2 id="job-filename"></h2>
+            <span class="pill" id="job-status"></span>
+          </div>
+          <div class="progress-row">
+            <div class="bar"><div class="bar-fill" id="job-bar"></div></div>
+            <span class="progress-text" id="job-progress-text"></span>
+          </div>
+        </div>
+        <div class="toolbar-actions">
+          <button class="btn btn-danger" id="retry-failed" type="button" hidden>Retry failed pages</button>
+          <details class="dl-menu" id="dl-menu">
+            <summary class="btn btn-ghost" id="dl-toggle">
+              Download
+              <svg class="dl-caret" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            </summary>
+            <div class="dl-list" role="menu">
+              <span class="dl-section">Original with transcript</span>
+              <a class="dl-item" id="dl-pdf" role="menuitem" download>
+                <span>Comparison PDF</span>
+                <small>Each original page beside its transcribed text</small>
+              </a>
+              <span class="dl-section">Transcript only</span>
+              <a class="dl-item" id="dl-txt" role="menuitem" download><span>Plain text</span><small>.txt</small></a>
+              <a class="dl-item" id="dl-md" role="menuitem" download><span>Markdown</span><small>.md</small></a>
+              <a class="dl-item" id="dl-json" role="menuitem" download><span>JSON</span><small>.json, with each page separately</small></a>
+            </div>
+          </details>
+          <button class="btn btn-primary" id="new-upload" type="button">New PDF</button>
+        </div>
+      </div>
+      <p class="error-msg job-error" id="job-error" role="alert" hidden></p>
+
+      <div class="column-heads" aria-hidden="true">
+        <span>Original page</span>
+        <span class="text-head">
+          Extracted text
+          <span class="tag-legend">
+            <span class="tag tag-table">Table</span>
+            <span class="tag tag-image">Image caption</span>
+            <span class="tag tag-flowchart">Flowchart</span>
+            <span class="tag tag-mindmap">Mindmap</span>
+          </span>
+        </span>
+      </div>
+      <div id="pages" class="pages"></div>
+    </section>
+  </main>
+
+  <template id="page-template">
+    <article class="page-row">
+      <header class="page-head">
+        <span class="page-num"></span>
+        <span class="pill page-status"></span>
+        <span class="page-warning" hidden></span>
+        <span class="page-actions">
+          <button type="button" class="btn btn-small btn-ghost act-copy">Copy</button>
+          <button type="button" class="btn btn-small btn-ghost act-edit">Edit</button>
+          <button type="button" class="btn btn-small btn-ghost act-retry">Retry</button>
+        </span>
+      </header>
+      <div class="page-body">
+        <div class="page-image">
+          <div class="image-frame"><img alt="" loading="lazy" hidden><span class="image-placeholder">Rendering page…</span></div>
+        </div>
+        <div class="page-text">
+          <div class="text-scroll"><div class="text-content"></div></div>
+          <div class="text-editor" hidden>
+            <textarea spellcheck="false"></textarea>
+            <div class="editor-actions">
+              <button type="button" class="btn btn-small btn-ghost act-cancel">Cancel</button>
+              <button type="button" class="btn btn-small btn-primary act-save">Save</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </article>
+  </template>
+
+  <script src="app.js?v=5"></script>
+</body>
+</html>

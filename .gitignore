@@ -1,0 +1,19 @@
+# Secrets (API keys) - copy .env.example to .env
+.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Runtime data: uploaded PDFs, page images, transcripts
+data/
+
+# Generated exports (contain the notes' content)
+exports/
+*.pdf
+
+# Local tooling / OS
+.claude/
+.DS_Store
