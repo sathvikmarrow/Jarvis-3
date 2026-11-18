@@ -18,6 +18,24 @@ cp .env.example .env     # paste an OpenAI, Gemini or Claude key into LLM_API_KE
 The first run creates `.venv` and installs `backend/requirements.txt` (Python 3.9+).
 If you just want to click around without a key, set `LLM_PROVIDER=mock`.
 
+### Mac app for other people
+
+```bash
+./build_mac_app.sh       # about 20 minutes; output: build/out/Notes Transcriber.app
+```
+
+The app is compiled with Nuitka, so it holds no `.py` source, no `.env` and no API key. When it is opened, it
+starts the transcriber on that Mac only (`127.0.0.1:8765`) and opens it in the browser. The first time, it asks for
+the user's own API key, checks it with a free API call, and saves it in
+`~/Library/Application Support/Notes Transcriber/` (jobs and `app.log` are kept there too). The app has no window:
+use **Quit app** in the page to stop it. It uses the same settings as `.env` (gpt-5.5, medium, 300 DPI, `original`).
+The system prompt is not secret: it is sent with every request and can show up in the user's OpenAI logs.
+
+To share it, send `build/out/Notes Transcriber.zip` (zip it with
+`ditto -c -k --keepParent "build/out/Notes Transcriber.app" "build/out/Notes Transcriber.zip"`). It runs on Apple
+Silicon Macs (M1 or later) with macOS 11+. The app is not signed with an Apple developer ID, so the first open is
+blocked: right-click the app and choose **Open**, or allow it under System Settings → Privacy & Security.
+
 ---
 
 ## How it works, from upload to download
@@ -215,8 +233,12 @@ The rules live in [backend/app/prompt.py](backend/app/prompt.py). In short:
 - `<Flowchart>` and `<Mindmap>` are written box by box, top to bottom and left to right.
 - Anything struck through, scribbled over or X-ed out is left out, whatever the pen colour. A word
   written above a struck word replaces it in that same spot.
-- Notes for the editor ("Replace with table on next page", "Note to ID") are left out, together with
-  the block they point at.
+- Notes for the editor ("Replace with table on next page", "Note to ID") are left out. The block they
+  refer to is only left out when it is removed (crossed out, covered, or the note says replace/delete).
+  A block that is just outlined for a "move this" or "combine" note is still transcribed.
+- Formulas are copied as written, on one line: `1/vi`, `(Km + [S])/Vmax`, `Ca2+`. Subscripts and
+  superscripts are written as normal characters after their base (`2³` becomes `23`), never LaTeX, `_`/`^` or
+  "Numerator : / Denominator :".
 - Text is copied exactly: spelling, letter case, brackets, symbols (γ, ≥, ±) and abbreviations like
   PYQ, C/F and C/I.
 - Printed page numbers, running headers and footers are dropped. Video timestamps are kept.
@@ -232,11 +254,14 @@ Several combinations were tested on real notes. These are the settings that work
 | `OPENAI_MODEL` | `gpt-5.5` | `gpt-4.1` missed most strikethroughs. |
 | `LLM_REASONING_EFFORT` | `medium` | `low` is faster but broke a table's column order on a dense page. |
 | `USE_TEXT_LAYER_HINT` | `false` | The GoodNotes text layer leaked text hidden under stickers, and turning it off actually scored better. |
-| `RENDER_DPI` / `IMAGE_FORMAT` | `200` / `jpeg` | 200 vs 300 DPI and JPEG vs PNG made no real difference. OpenAI scales every page to the same size anyway (identical input tokens). |
+| `RENDER_DPI` / `IMAGE_FORMAT` | `300` / `jpeg` | With `high` detail, 200 vs 300 DPI and JPEG vs PNG made no difference, because OpenAI scales every page to the same size. With `original` the DPI does count: 300 DPI costs about 10k image tokens per page instead of 4.6k, and kept noticeably more of the writer's misspellings. |
+| `PROOFREAD` / `PROOFREAD_DPI` | `false` / `400` | A second pass that compares the text with zoomed tiles of the page and changes words back to the ink. It helped on a PDF full of real misspellings (18 of 25 kept instead of 5–10), but on normal PDFs it invented misspellings (14 wrong changes vs 11 right across three PDFs) and cost about 4× the input tokens on A4 pages, so it is off. |
+| `LLM_IMAGE_DETAIL` | `original` | With `high`, OpenAI shrinks the page to 768 px wide and small marks (a strike through a small box, "Mb" vs "Mo", a capital E) disappear. `original` sends the full 200 DPI page for about 25% more input tokens. |
 | `SPLIT_MODE` | `auto` | Always splitting reads tiny marks better, but it cuts mindmaps and flowcharts in half and costs about 65% more tokens. `auto` only splits when the answer gets cut off. |
 
 The main thing still hard for the model is very small marks, like a single slash through "at" or the bar
-under ≥. Once the page is scaled down, these are only a pixel or two wide.
+under ≥. With `high` detail these are only a pixel or two wide, which is why I switched to `original`.
+The model can also still "correct" a word towards the medical term it knows (e.g. adding a γ).
 
 ---
 

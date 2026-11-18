@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=5">
+  <link rel="stylesheet" href="styles.css?v=8">
 </head>
 <body>
   <header class="topbar">
@@ -15,7 +15,31 @@
       <span class="brand-mark" aria-hidden="true"></span>
       <span>Notes Transcriber</span>
     </a>
+    <div class="topbar-actions">
+      <button class="btn btn-small btn-topbar" id="key-btn" type="button" hidden>API key</button>
+      <button class="btn btn-small btn-topbar" id="quit-btn" type="button" hidden>Quit app</button>
+    </div>
   </header>
+
+  <dialog class="key-dialog" id="key-dialog" aria-labelledby="key-title">
+    <form id="key-form" method="dialog" novalidate>
+      <h2 id="key-title">Enter your API key</h2>
+      <p class="key-text">The app sends your notes to OpenAI with your own key. It is checked once, then saved only on this computer, so you will not be asked again.</p>
+      <label class="key-label" for="key-input">OpenAI API key</label>
+      <input class="key-input" id="key-input" type="password" autocomplete="off" spellcheck="false" placeholder="sk-..." required>
+      <p class="key-note" id="key-current" hidden></p>
+      <p class="error-msg" id="key-error" role="alert" hidden></p>
+      <div class="key-actions">
+        <button class="btn btn-ghost" id="key-cancel" type="button">Cancel</button>
+        <button class="btn btn-primary" id="key-save" type="submit">Save key</button>
+      </div>
+    </form>
+  </dialog>
+
+  <section class="quit-view" id="quit-view" hidden>
+    <h1>The app has stopped</h1>
+    <p class="lede">You can close this tab. Open Notes Transcriber again to continue; your key and your recent jobs are kept.</p>
+  </section>
 
   <main>
     <!-- Upload view -->
@@ -122,6 +146,6 @@
     </article>
   </template>
 
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>

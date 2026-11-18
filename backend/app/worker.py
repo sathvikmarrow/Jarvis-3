@@ -11,14 +11,15 @@ its pages are final, so a transcript can never silently stop part-way.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import random
 from typing import Dict, List, Optional, Set, Tuple
 
 from .config import Settings
 from .llm import LLMProvider, PermanentLLMError, TransientLLMError
-from .preprocess import render_page, split_vertically
-from .prompt import NO_TEXT_SENTINEL, build_user_message, clean_output
+from .preprocess import render_page, render_tiles, split_vertically
+from .prompt import NO_TEXT_SENTINEL, apply_spelling_fixes, build_proofread_message, build_user_message, clean_output
 from .store import PAGE_ACTIVE, USAGE_KEYS, Job, JobStore
 
 log = logging.getLogger("transcriber.worker")
@@ -150,6 +151,8 @@ class Pipeline:
                         text, finish_reason, usage, warning = await self._transcribe_page(
                             image, hint, split, final_attempt=attempt >= settings.max_attempts
                         )
+                        if settings.proofread and text:
+                            text = await self._proofread(job, num, text, usage)
                 async with job.lock:
                     self.store.save_result(
                         job, num, text, status="done", finish_reason=finish_reason,
@@ -230,6 +233,26 @@ class Pipeline:
                 )
             warning = "Output is much shorter than the page's handwriting. Please check this page."
         return text, finish_reason, usage, warning
+
+    async def _proofread(self, job: Job, num: int, text: str, usage: Dict[str, int]) -> str:
+        """Checks the transcription's spelling against zoomed tiles of the page. Never fails the page:
+        if the check errors or returns nothing usable, the first-pass text is kept."""
+        try:
+            tiles = await asyncio.to_thread(
+                render_tiles, job.pdf_path, num - 1, self.settings.proofread_dpi, self.settings.jpeg_quality
+            )
+            result = await self.provider.proofread(tiles, build_proofread_message(text))
+            if result is None:
+                return text
+            for key in USAGE_KEYS:
+                usage[key] += getattr(result, key)
+            fixes = json.loads(result.text or "{}").get("fixes") or []
+            text, applied = apply_spelling_fixes(text, fixes)
+            if applied:
+                log.info("Job %s page %d proofread: %s", job.id, num, "; ".join(applied))
+        except Exception as exc:  # noqa: BLE001 - the proofread is optional
+            log.warning("Job %s page %d proofread skipped: %s", job.id, num, exc)
+        return text
 
     # ---------- helpers ----------
 

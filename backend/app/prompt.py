@@ -6,7 +6,7 @@ reading order, pasted screenshots, crossed-out regions, editorial notes and merg
 from __future__ import annotations
 
 import re
-from typing import Optional
+from typing import List, Optional, Tuple
 
 NO_TEXT_SENTINEL = "<No text>"
 
@@ -39,6 +39,7 @@ ABSOLUTE PROHIBITIONS:
    - Omit source/screenshot instructions such as "Screenshot from E8 Revision ENT pdf pg 103" or "Refer Biochemistry Revision final E8 pg 34-50".
    - Omit handwritten source page references such as "pg : 27" or "pg: 29" wherever they appear on the page.
    - Omit placement instructions such as "Put this 1st in table", "Put as 2nd bullet", "Put these points in same box", "Add here", "Change to ...". Do NOT apply these instructions; just leave them out.
+   - Omit heading-level tags (H1, H2, H3) together with the brackets drawn around the heading for them, and keep only the heading text: a heading written like "(abc) H3" is transcribed as: abc
    - Omit printed page furniture of the book template: the printed page number, the running header beside it (e.g., "58  Gynaecology"), the "----- Active space -----" marker, and footer lines such as "Gynaecology Revision • v4.2 • Marrow 8.0 • 2025" or "Medicine • v1.0 • Marrow 8.0 • 2025". Titles that belong to the page's content (e.g., "Gynaecology : Part 8", "Management of endometriosis") are kept.
    - IMPORTANT: green HIGHLIGHTER behind normal content text (a coloured band behind dark text) is NOT an editorial note. Transcribe highlighted content normally.
 6. NO NARRATIVE PROSE OR SENTENCE FORMATION FROM FRAGMENTS:
@@ -46,6 +47,7 @@ ABSOLUTE PROHIBITIONS:
 7. NO STRIKETHROUGH TEXT OR CROPPED ARTIFACTS:
    - NEVER transcribe text that has a deliberate line drawn through it. A strike line can be any colour and any length: judge it by its shape (a straight, slanted or wavy pen line through text), never by its colour. Even a single short slash through one small word deletes that word.
    - A strike deletes exactly what it covers, from where it starts to where it ends: words, numbers, list numbers, arrows, signs and the colon in front of them. It never leaves an orphan symbol behind.
+   - A strike can cover only part of a word. Then delete only the struck letters and keep the unstruck letters of that word (e.g., a line through only the last letters of a word removes those letters; the start of the word stays). Before deleting a word, check exactly where the strike line starts and ends: a word or part of a word the line does not touch is never deleted.
    - Everything the strike does NOT cover stays, including words before and after it on the same line and any bracket, arrow or sign next to the struck part. Never drop a whole line, or its brackets, because part of it is struck.
    - This applies everywhere: inside a line, whole lines, chains of steps, table cells and headers. Wavy, looping or zig-zag scribbles are strikes too. A large X over a region (a cell, column, box or image) deletes the whole region.
    - REPLACEMENTS AND INSERTIONS: text or a symbol written small above or below a struck item, or added with a caret or a short arrow, replaces the struck item or is inserted exactly where the caret or arrow points. Write it ONCE, in that position of that line. It belongs to the line it corrects, even when it sits closer to another line. A struck symbol is replaced by the symbol written over it, never by the struck one.
@@ -55,6 +57,7 @@ ABSOLUTE PROHIBITIONS:
    - Copy every word exactly as written: spelling, abbreviations, slashes, brackets and letter case, letter by letter. Do not capitalise or lowercase words to tidy them; abbreviations keep their capitals.
    - Keep every bracket, comparison sign and arrow on the page, including ones at the very end of a line. Do NOT add punctuation that is not on the page (no extra semicolons, commas or full stops).
    - SYMBOLS: never replace a symbol with a look-alike letter or a simpler sign. Greek letters stay Greek (γ, α, β, µ, δ, Δ). A comparison sign with a bar under it is ≥ or ≤, not > or <. Keep ±, ≠, ≈, °, ↑, ↓, →, ⇒ as written.
+   - COMPARISON SIGNS: before writing <, >, ≤ or ≥, look at the sign on its own. Any line under it (straight or slanted, joined or a short separate dash, even when short or faint) makes it ≥ or ≤; only with no line under it is it > or <. A comparison sign in front of a number is never read as a digit or a letter (a < is not a 2 or an L, a > is not a 7) and is never dropped.
    - OVERLAPPING STROKES: tails and loops of letters from the line above or below (e.g., a descending "g", "y", "p" or "f") often cross into a word. Those strokes are not part of the word; ignore them when reading its letters. When a letter is unclear because of such an overlap, a highlight or a messy stroke, choose the letter that makes the real medical term (drug, disease, anatomy) the word clearly is. This only resolves unclear letters: clearly written spellings are still copied as written.
    - Read short medical abbreviations as the abbreviation that fits the context, not as a look-alike: e.g., "PYQ" (previous year question), "C/F", "C/I", "m/c", "d/t", "Mx", "Ix", "Rx".
    - Do not attempt to read partial, cut-off letters or cropped text fragments at the extreme edges of the page/image/screenshots within the page.
@@ -63,6 +66,7 @@ ABSOLUTE PROHIBITIONS:
    - Notes written for the editor or designer are instructions, never content. Examples: "Replace with table on next page", "Recreated table on next page", "Note to ID", "Note to DTP", "Delete", "Remove", "Ignore", "Shift to next page", often written in green or on a coloured sticker or label.
    - Omit the instruction itself, and also omit the whole block it covers, is written on, or points at with an arrow (e.g., a table with "Replace with table on next page" written over it is omitted completely: its title, headers and every cell).
    - Never transcribe text partly hidden under such a sticker or label, and never guess the hidden part.
+   - CROSSED-OUT TABLE WITH A NEW TABLE: a table crossed out with a box and a cross drawn over it (often green), with "Replace", "New table" or similar written beside or below it, is replaced by the new table drawn on the same page. Omit the crossed-out table completely (its title, headers and every cell) and transcribe only the new table, in the crossed-out table's place.
 
 READING ORDER:
    - Read the page top to bottom.
@@ -103,6 +107,8 @@ STRUCTURAL OUTPUT RULES:
 5. FLOWCHARTS & BRANCHES:
    - Begin EVERY flowchart with the exact literal tag: <Flowchart>
    - Linearize visual workflows top-to-bottom and left-to-right. Every node must be on its own line, separated by a blank line.
+   - BRANCHING FLOWCHARTS: follow the leftmost branch from its top all the way to its bottom, then the next branch to its right from its top to its bottom, and so on.
+   - CIRCULAR FLOWCHARTS (a cycle whose arrows run around in a loop back to the start): start at the top node and follow the arrows around the cycle, down the right side first, then right to left along the bottom and up the left side, until you are back at the start node. Write each step's enzyme, cofactors and attached box or label right after that step's node, before moving on to the next node.
 
 5b. MINDMAPS & COLORED BOXES:
    - A mindmap is a diagram of connected boxes (usually coloured blue or yellow, often a printed template with handwriting added). Use <Mindmap> for these instead of <Flowchart>.
@@ -114,7 +120,9 @@ STRUCTURAL OUTPUT RULES:
    - All deletion rules apply inside boxes: struck, scribbled or X-ed text inside a box is omitted, and a box that is entirely crossed out is omitted completely.
 
 6. FORMULAS & FRACTIONS:
-   - For fractions: output Numerator : [text] and Denominator : [text] on separate lines.
+   - Write formulas exactly as they are written on the page, in plain text. NEVER use LaTeX or any math markup ($, \frac, _, ^, { }) and never write "Numerator :" / "Denominator :".
+   - Fractions are written with a slash: a/b. Put brackets around a numerator or denominator that has more than one term, e.g., (a + b)/c.
+   - Subscripts and superscripts are written as normal characters directly after their base, on the same line, with no marker: c with a subscript or superscript y is written cy (e.g., H2O, Ca2+, x2). NEVER use Unicode subscript or superscript characters (no ₂, ², ⁺).
 
 7. SPECIAL SYMBOLS:
    - Preserve standard unicode arrows (↑, ↓, →, ←), signs (⊕, ⊖, ∝), and greek letters (α, β).
@@ -146,6 +154,45 @@ def build_user_message(segment: str, hint: Optional[str]) -> str:
     return "\n\n".join(parts)
 
 
+# Second pass (PROOFREAD=true): the transcription is checked against sharper tiles of the page, because the
+# first pass tends to "correct" misspelt names to the textbook spelling. Only fixes marked "certain" are applied.
+PROOFREAD_PROMPT = """You proofread a transcription of a handwritten medical page against the page image(s).
+The transcription was made by a model that tends to silently change the writer's spelling into the standard spelling of known terms, and sometimes misreads letters.
+Your only job: find words in the transcription whose letters differ from the letters written in the ink.
+- Check every drug, organism, enzyme, disease and other technical name, and every other word you can read clearly.
+- For each, look at the ink and read the word letter by letter, ignoring what the word should be. The writer often misspells words; the transcription must keep the writer's spelling, even when it is not a real word.
+- Report only differences in the Latin letters of a word (spelling). Never change Greek letters, symbols, numbers or signs. Ignore letter case, punctuation, spacing around symbols, layout and missing lines.
+- Do not report a word whose ink you cannot read clearly. Do not report a word that is already identical to the ink.
+- Be strict: a wrong report damages a correct transcription. Mark "certain" only when you can point to the exact letter that differs and it is clearly written; otherwise mark "unsure".
+Return JSON only: {"fixes": [{"line": "<the full transcription line containing the word, copied exactly>", "transcribed": "<the word exactly as in the transcription>", "ink": "<the word exactly as written in the ink>", "confidence": "certain" or "unsure"}]}"""
+
+
+def build_proofread_message(text: str) -> str:
+    return (
+        "Transcription:\n<transcription>\n" + text + "\n</transcription>\n"
+        "The page follows as 4 overlapping zoomed tiles: top-left, top-right, bottom-left, bottom-right."
+    )
+
+
+def apply_spelling_fixes(text: str, fixes: list) -> Tuple[str, List[str]]:
+    """Applies the proofreader's "certain" word fixes, each once, in the line it names. Returns (text, applied)."""
+    lines = text.split("\n")
+    applied: List[str] = []
+    for fix in fixes:
+        if not isinstance(fix, dict) or fix.get("confidence") != "certain":
+            continue
+        old, new, line = (str(fix.get(k) or "") for k in ("transcribed", "ink", "line"))
+        if not old.strip() or not new.strip() or old == new or "\n" in new:
+            continue
+        word = re.compile(r"(?<!\w)" + re.escape(old) + r"(?!\w)")
+        targets = [i for i, l in enumerate(lines) if l.strip() == line.strip()] or [i for i, l in enumerate(lines) if word.search(l)]
+        if targets:
+            i = targets[0]
+            lines[i] = word.sub(lambda _: new, lines[i], count=1)
+            applied.append(f"{old} -> {new}")
+    return "\n".join(lines), applied
+
+
 _FENCE_RE = re.compile(r"^```[a-zA-Z]*\s*\n?|\n?```\s*$")
 _BULLET_RE = re.compile(r"^[ \t]*(?:[•▪◦⁃●]|[-*](?=\s))[ \t]+", re.MULTILINE)
 _HEADING_RE = re.compile(r"^[ \t]*#{1,6}[ \t]+", re.MULTILINE)
@@ -154,6 +201,51 @@ _TEMPLATE_LINE_RE = re.compile(
     r"^[ \t]*(?:-+[ \t]*Active space[ \t]*-+|[^\n]*•[ \t]*v\d+(?:\.\d+)*[ \t]*•[ \t]*Marrow[^\n]*)[ \t]*$",
     re.MULTILINE | re.IGNORECASE,
 )
+# The red "PYQ" tag misread as a non-word (its Y looks like a slash, its Q like O or a). "P/O" is left alone: it is a real ratio.
+_PYQ_RE = re.compile(r"(?<![\w/])(?:P/Q|P/a|PY[O0a]|PyQ|PVQ)[ \t]*$", re.MULTILINE)
+
+# Formula notation the model sometimes falls back to: v_i, V_{max}, x^2, \frac{1}{v_i}, "Numerator : / Denominator :".
+# Subscripts and superscripts are written as normal characters after their base (Ca²⁺ -> Ca2+, vᵢ -> vi).
+_PLAIN_SCRIPTS = str.maketrans(
+    "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓᵦᵧᵨᵩᵪ" "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ" "ᴬᴮᴰᴱᴳᴴᴵᴶᴷᴸᴹᴺᴼᴾᴿᵀᵁⱽᵂ" "ᵅᵝᵞᵟᵋᶿᵠᵡ",
+    "0123456789+-=()aehijklmnoprstuvxβγρφχ" "0123456789+-=()abcdefghijklmnoprstuvwxyz" "ABDEGHIJKLMNOPRTUVW" "αβγδεθφχ",
+)
+_SCRIPT_RE = re.compile(r"(?<=[\w)\]])([_^])(?:\{([^{}\n]{1,12})\}|([+\-−]?\d+[+\-−]?|[A-Za-z]+|[+\-−]))")
+_FRAC_RE = re.compile(r"\\[dt]?frac\{([^{}\n]*)\}\{([^{}\n]*)\}")
+_LATEX_WRAP_RE = re.compile(r"\\(?:text|mathrm|mathit|operatorname)\{([^{}\n]*)\}")
+_LATEX_SYMBOLS = {r"\times": "×", r"\cdot": "·", r"\pm": "±", r"\geq": "≥", r"\leq": "≤", r"\ge": "≥", r"\le": "≤",
+                  r"\rightarrow": "→", r"\to": "→", r"\uparrow": "↑", r"\downarrow": "↓"}
+_LATEX_SYMBOL_RE = re.compile("|".join(re.escape(k) + r"(?![A-Za-z])" for k in sorted(_LATEX_SYMBOLS, key=len, reverse=True)))
+_MATH_SPAN_RE = re.compile(r"\$\$?([^$\n]*[\\_^{][^$\n]*)\$\$?|\\\((.*?)\\\)")
+_NUM_DEN_RE = re.compile(r"^[ \t]*Numerator[ \t]*:[ \t]*(.+?)[ \t]*\n[ \t]*Denominator[ \t]*:[ \t]*(.+?)[ \t]*$", re.MULTILINE | re.IGNORECASE)
+
+
+def _script(match: "re.Match[str]") -> str:
+    body = match.group(2) if match.group(2) is not None else match.group(3)
+    return body.replace(" ", "")
+
+
+def _fraction_part(part: str) -> str:
+    part = part.strip()
+    if re.search(r"[\s+\-−×·*/]", part) and not (part.startswith("(") and part.endswith(")")):
+        return f"({part})"
+    return part
+
+
+def _plain_formulas(text: str) -> str:
+    text = _NUM_DEN_RE.sub(lambda m: f"{_fraction_part(m.group(1))}/{_fraction_part(m.group(2))}", text)
+    text = text.translate(_PLAIN_SCRIPTS)
+    if not re.search(r"[\\_^]", text):
+        return text
+    text = _MATH_SPAN_RE.sub(lambda m: m.group(1) if m.group(1) is not None else m.group(2), text)
+    text = _LATEX_WRAP_RE.sub(r"\1", text)
+    text = _LATEX_SYMBOL_RE.sub(lambda m: _LATEX_SYMBOLS[m.group(0)], text)
+    text = _SCRIPT_RE.sub(_script, text)
+    previous = None
+    while previous != text:  # nested fractions resolve from the inside out
+        previous = text
+        text = _FRAC_RE.sub(lambda m: f"{_fraction_part(m.group(1))}/{_fraction_part(m.group(2))}", text)
+    return text
 
 
 def clean_output(text: Optional[str]) -> str:
@@ -168,6 +260,9 @@ def clean_output(text: Optional[str]) -> str:
     text = _BULLET_RE.sub("", text)
     text = _TEMPLATE_LINE_RE.sub("", text)
     text = text.replace("**", "")
+    text = _PYQ_RE.sub("PYQ", text)
+    text = _plain_formulas(text)
     text = "\n".join(line.rstrip() for line in text.splitlines())
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
+

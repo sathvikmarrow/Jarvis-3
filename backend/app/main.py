@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import logging
+import os
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -14,9 +16,9 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Res
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .config import PROJECT_ROOT, Settings, settings as default_settings
+from .config import PROJECT_ROOT, Settings, detect_provider, model_for, save_key, settings as default_settings
 from .export import build_side_by_side_pdf
-from .llm import LLMProvider, make_provider
+from .llm import LLMProvider, PermanentLLMError, TransientLLMError, make_provider
 from .preprocess import image_mime, page_dimensions
 from .store import Job, JobStore
 from .worker import Pipeline
@@ -24,12 +26,16 @@ from .worker import Pipeline
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("transcriber")
 
-FRONTEND_DIR = PROJECT_ROOT / "frontend"
+FRONTEND_DIR = Path(os.environ.get("TRANSCRIBER_FRONTEND_DIR", "").strip() or PROJECT_ROOT / "frontend")
 UPLOAD_CHUNK = 1024 * 1024
 
 
 class TextEdit(BaseModel):
     text: str
+
+
+class ApiKey(BaseModel):
+    key: str
 
 
 def create_app(settings: Settings = default_settings, provider: Optional[LLMProvider] = None) -> FastAPI:
@@ -83,19 +89,61 @@ def create_app(settings: Settings = default_settings, provider: Optional[LLMProv
 
     @app.get("/api/info")
     async def info():
+        current = pipeline.settings
         return {
-            "provider": settings.llm_provider,
+            "provider": current.llm_provider,
             "model": pipeline.provider.model,
-            "global_concurrency": settings.global_concurrency,
-            "per_job_concurrency": settings.per_job_concurrency,
-            "max_upload_mb": settings.max_upload_mb,
+            "global_concurrency": current.global_concurrency,
+            "per_job_concurrency": current.per_job_concurrency,
+            "max_upload_mb": current.max_upload_mb,
+            "needs_key": current.needs_key,
+            # never the key itself: only its last 4 characters, so the user can tell which key is in use
+            "key_hint": None if current.needs_key else current.llm_api_key[-4:],
+            "can_quit": callable(getattr(app.state, "quit", None)),
         }
+
+    @app.post("/api/key")
+    async def set_key(body: ApiKey):
+        """Checks a key with a free API call, saves it on this computer and switches to it at once."""
+        key = body.key.strip()
+        if not key or any(ch.isspace() for ch in key):
+            raise HTTPException(400, "Paste the whole API key, with no spaces.")
+        try:
+            provider_name = detect_provider(key)
+        except ValueError:
+            raise HTTPException(400, "This does not look like an OpenAI (sk-...), Gemini (AIza... / AQ....) or Claude (sk-ant-...) key.")
+        candidate = dataclasses.replace(
+            pipeline.settings, llm_provider=provider_name, llm_api_key=key, llm_model=model_for(provider_name), llm_base_url=None
+        )
+        provider = make_provider(candidate)
+        try:
+            await provider.check_key()
+        except PermanentLLMError as exc:
+            raise HTTPException(400, str(exc))
+        except TransientLLMError as exc:
+            raise HTTPException(502, f"{exc}. Check the internet connection and try again.")
+        save_key(candidate.data_dir, key)
+        pipeline.settings = candidate
+        pipeline.provider = provider
+        log.info("API key updated: provider=%s model=%s", provider_name, provider.model)
+        return await info()
+
+    @app.post("/api/quit")
+    async def quit_app():
+        """Only in the packaged Mac app, which has no window to close: stops the local server."""
+        stop = getattr(app.state, "quit", None)
+        if not callable(stop):
+            raise HTTPException(404, "Not available")
+        asyncio.get_running_loop().call_later(0.5, stop)
+        return {"quitting": True}
 
     @app.post("/api/jobs")
     async def create_job(file: UploadFile = File(...)):
         filename = Path(file.filename or "upload.pdf").name
         if not filename.lower().endswith(".pdf"):
             raise HTTPException(400, "Please upload a PDF file")
+        if pipeline.settings.needs_key:
+            raise HTTPException(400, "Enter your API key first.")
 
         job = store.create_job(filename, pipeline.provider.model)
         limit = settings.max_upload_mb * 1024 * 1024

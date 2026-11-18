@@ -17,3 +17,6 @@ exports/
 # Local tooling / OS
 .claude/
 .DS_Store
+
+# Mac app build (Nuitka)
+build/

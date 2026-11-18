@@ -205,6 +205,69 @@ def test_printed_template_lines_are_removed():
     assert clean_output(raw) == "<Mindmap>\nManagement of endometriosis"
 
 
+def test_formulas_come_out_as_plain_copyable_text():
+    from app.prompt import clean_output
+
+    assert clean_output(r"$\frac{1}{v_i} = \frac{K_m}{V_{max}} \cdot \frac{1}{[S]}$") == "1/vi = Km/Vmax · 1/[S]"
+    assert clean_output(r"\frac{K_m + [S]}{V_{max}}") == "(Km + [S])/Vmax"
+    assert clean_output("Ca^{2+} , 10^{-3} , K_{d}") == "Ca2+ , 10-3 , Kd"
+    assert clean_output("2³ , Ca²⁺ , H₂O , 1/vᵢ , e⁻") == "23 , Ca2+ , H2O , 1/vi , e-"
+    assert clean_output("≥ 34 weeks , 37 °C , β-hCG , ⊕") == "≥ 34 weeks , 37 °C , β-hCG , ⊕"
+    assert clean_output("Numerator : 1\nDenominator : vi") == "1/vi"
+    assert clean_output("Fill in ____ , cost $5") == "Fill in ____ , cost $5"
+
+
+def test_proofread_fixes_are_applied_only_when_certain():
+    from app.prompt import apply_spelling_fixes
+
+    text = "Drugs : Ceftolozane\nUse : Empirical DOC\nEmpirical therapy"
+    fixes = [
+        {"line": "Drugs : Ceftolozane", "transcribed": "Ceftolozane", "ink": "Ceftoloxane", "confidence": "certain"},
+        {"line": "Use : Empirical DOC", "transcribed": "Empirical", "ink": "Emperical", "confidence": "certain"},
+        {"line": "Empirical therapy", "transcribed": "therapy", "ink": "theraphy", "confidence": "unsure"},
+        {"line": "nowhere", "transcribed": "absent", "ink": "x", "confidence": "certain"},
+        "not a dict",
+    ]
+    fixed, applied = apply_spelling_fixes(text, fixes)
+    # only the named line changes; the unsure fix and the unmatched word are ignored
+    assert fixed == "Drugs : Ceftoloxane\nUse : Emperical DOC\nEmpirical therapy"
+    assert applied == ["Ceftolozane -> Ceftoloxane", "Empirical -> Emperical"]
+
+
+def test_proofread_pass_runs_after_transcription_and_never_fails_the_page(tmp_path):
+    class Proofreading(ScriptedProvider):
+        def __init__(self, reply):
+            super().__init__()
+            self.reply, self.tile_counts = reply, []
+
+        async def proofread(self, images, user_text):
+            self.tile_counts.append(len(images))
+            if isinstance(self.reply, Exception):
+                raise self.reply
+            word = user_text.split("<transcription>\n", 1)[1].split()[0]
+            return LLMResult(text=self.reply.replace("WORD", word), finish_reason="stop", prompt_tokens=7, completion_tokens=3)
+
+    pdf = make_pdf(tmp_path / "p.pdf", ["Anaerobes page"])
+    good = Proofreading('{"fixes": [{"line": "", "transcribed": "WORD", "ink": "Anerobes", "confidence": "certain"}]}')
+    _, (job,) = run_jobs(tmp_path / "ok", good, [pdf], proofread=True, proofread_dpi=72)
+    assert good.tile_counts == [4]
+    assert job.read_text(1).startswith("Anerobes page")
+    assert job.state["pages"][0]["usage"]["prompt_tokens"] == 17  # transcription + proofread
+
+    broken = Proofreading(RuntimeError("proofread down"))
+    _, (job,) = run_jobs(tmp_path / "err", broken, [pdf], proofread=True, proofread_dpi=72)
+    assert job.state["status"] == "completed"
+    assert job.read_text(1).startswith("Anaerobes page")
+
+
+def test_misread_pyq_tag_is_restored_but_real_terms_are_kept():
+    from app.prompt import clean_output
+
+    assert clean_output("Cofactors : P/Q\nTypes of enzymes : PYO") == "Cofactors : PYQ\nTypes of enzymes : PYQ"
+    assert clean_output("Ratio : P/O") == "Ratio : P/O"
+    assert clean_output("P/Q interval in text") == "P/Q interval in text"
+
+
 def test_http_api_end_to_end(tmp_path):
     settings = make_settings(tmp_path)
     pdf = make_pdf(tmp_path / "api.pdf", ["Origin : Tubercle", None, "Insertion : Arytenoid"])
@@ -431,3 +494,52 @@ def test_long_text_flows_into_columns_without_shrinking():
                  for span in line["spans"] if "Line" in span["text"]}
         assert len(sizes) == 1  # one font size everywhere
         assert "(continued)" in doc[2].get_text()
+
+
+def test_app_starts_without_a_key_and_saves_the_one_entered(tmp_path, monkeypatch):
+    """The packaged app ships with no key: it asks for one, checks it, saves it privately and uses it at once."""
+    import stat
+
+    from app import config
+    from app.llm import OpenAICompatibleProvider, PermanentLLMError
+
+    settings = make_settings(tmp_path, llm_provider="openai", llm_api_key="EMPTY")
+    pdf = make_pdf(tmp_path / "k.pdf", ["Origin : Tubercle"])
+    app = create_app(settings)
+    fake_key = "sk-test-0000-abcd"
+    accepted = {"ok": False}
+
+    async def fake_check(self):
+        if not accepted["ok"]:
+            raise PermanentLLMError("The API key was refused.")
+
+    monkeypatch.setattr(OpenAICompatibleProvider, "check_key", fake_check)
+
+    with TestClient(app) as client:
+        info = client.get("/api/info").json()
+        assert info["needs_key"] is True and info["key_hint"] is None
+        upload = client.post("/api/jobs", files={"file": ("k.pdf", pdf.read_bytes(), "application/pdf")})
+        assert upload.status_code == 400 and "API key" in upload.json()["detail"]
+
+        assert client.post("/api/key", json={"key": "not-a-key"}).status_code == 400
+        refused = client.post("/api/key", json={"key": fake_key})
+        assert refused.status_code == 400 and not config.key_file(settings.data_dir).exists()
+
+        accepted["ok"] = True
+        saved = client.post("/api/key", json={"key": f"  {fake_key}\n"})
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["needs_key"] is False and saved.json()["key_hint"] == "abcd"
+        assert fake_key not in saved.text and fake_key not in client.get("/api/info").text
+        assert client.post("/api/quit").status_code == 404  # only the Mac app can stop the server
+
+    path = config.key_file(settings.data_dir)
+    assert path.read_text() == fake_key
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+    # next launch: no key in the environment, the saved one is used
+    for name in ("LLM_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("DATA_DIR", str(settings.data_dir))
+    monkeypatch.setenv("LLM_PROVIDER", "auto")
+    reloaded = config.load_settings()
+    assert reloaded.llm_api_key == fake_key and reloaded.llm_provider == "openai" and not reloaded.needs_key

@@ -12,6 +12,7 @@
     "Table": "tag-table", "Image caption": "tag-image", "Flowchart": "tag-flowchart", "Mindmap": "tag-mindmap",
   };
   const DOWNLOAD_FORMATS = ["pdf", "txt", "md", "json"];
+  const FINAL_STATUSES = new Set(["completed", "completed_with_errors", "failed"]);
 
   let jobId = null;
   let events = null;
@@ -19,9 +20,72 @@
 
   // ---------- boot ----------
 
-  fetch("api/info").then((r) => r.json()).then((info) => {
+  fetch("api/info").then((r) => r.json()).then(applyInfo).catch(() => {});
+
+  // ---------- API key and quit (the key itself never comes back from the server) ----------
+
+  const keyDialog = $("key-dialog");
+  let needsKey = false;
+
+  function applyInfo(info) {
     $("drop-sub").textContent = `PDF only, up to ${info.max_upload_mb} MB`;
-  }).catch(() => {});
+    needsKey = info.needs_key;
+    const keyBtn = $("key-btn");
+    keyBtn.hidden = false;
+    keyBtn.textContent = info.needs_key ? "Add API key" : `API key ····${info.key_hint}`;
+    $("quit-btn").hidden = !info.can_quit;
+    if (needsKey) openKeyDialog();
+  }
+
+  function openKeyDialog() {
+    $("key-error").hidden = true;
+    $("key-input").value = "";
+    $("key-cancel").hidden = needsKey;  // the first key is required
+    const current = $("key-current");
+    current.hidden = needsKey;
+    current.textContent = needsKey ? "" : `A key ending in ${$("key-btn").textContent.slice(-4)} is saved. A new key replaces it.`;
+    if (!keyDialog.open) keyDialog.showModal();
+    $("key-input").focus();
+  }
+
+  $("key-btn").addEventListener("click", openKeyDialog);
+  $("key-cancel").addEventListener("click", () => keyDialog.close());
+  keyDialog.addEventListener("cancel", (e) => { if (needsKey) e.preventDefault(); });
+  $("key-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const key = $("key-input").value.trim();
+    const err = $("key-error");
+    err.hidden = true;
+    if (!key) { err.textContent = "Paste your API key first."; err.hidden = false; return; }
+    const btn = $("key-save");
+    btn.disabled = true;
+    btn.textContent = "Checking key…";
+    try {
+      const res = await fetch("api/key", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw new Error((body && body.detail) || `Could not save the key (HTTP ${res.status}).`);
+      $("key-input").value = "";
+      keyDialog.close();
+      applyInfo(body);
+    } catch (ex) {
+      err.textContent = ex.message;
+      err.hidden = false;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Save key";
+    }
+  });
+
+  $("quit-btn").addEventListener("click", async () => {
+    if (!confirm("Quit Notes Transcriber? Pages still being transcribed will continue the next time you open it.")) return;
+    closeEvents();
+    try { await fetch("api/quit", { method: "POST" }); } catch (_) { /* already stopped */ }
+    document.querySelector("main").hidden = true;
+    document.querySelector(".topbar-actions").hidden = true;
+    $("quit-view").hidden = false;
+  });
 
   window.addEventListener("hashchange", route);
   route();
@@ -47,6 +111,7 @@
     try {
       const res = await fetch(`api/jobs/${jobId}/retry-failed`, { method: "POST" });
       if (!res.ok) throw new Error();
+      listen(jobId);  // the live stream closes once a job is finished; reopen it to follow the retries
     } catch (_) {
       flash(btn, "Retry failed");
     } finally { btn.disabled = false; }
@@ -76,6 +141,7 @@
         location.hash = `job=${body.job_id}`;
       } else {
         showUploadError((body && body.detail) || `Upload failed (HTTP ${xhr.status}).`);
+        if (xhr.status === 400 && body && /API key/.test(body.detail || "")) { needsKey = true; openKeyDialog(); }
       }
     };
     xhr.onerror = () => { fileInput.value = ""; showUploadError("Upload failed. Is the server running?"); };
@@ -132,8 +198,17 @@
       if (msg.type === "snapshot") renderJob(msg.job);
       else if (msg.type === "page") { updateToolbar(msg.job); updatePage(msg.page); }
       else if (msg.type === "job") updateToolbar(msg.job);
+      // Browsers allow only ~6 open connections per server. A finished job sends no more events,
+      // so release its connection; otherwise a few open tabs block downloads and page loads.
+      if (FINAL_STATUSES.has(msg.job.status)) closeEvents();
     };
   }
+
+  // A background tab gives up its live connection too; the snapshot on return brings it up to date.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) closeEvents();
+    else if (jobId && !$("job-view").hidden) listen(jobId);
+  });
 
   function closeEvents() {
     if (events) { events.close(); events = null; }
@@ -226,12 +301,18 @@
     }
 
     const active = page.status === "queued" || page.status === "running";
+    row.status = page.status;
     refs.retry.disabled = active || !page.rendered;
     refs.edit.disabled = active;
-    refs.copy.disabled = !page.text;
+    refs.copy.disabled = active || !page.text;
+    if (row.retrying && !active) {
+      row.retrying = false;
+      flash(refs.retry, page.status === "failed" ? "Retry failed" : "Updated");
+    }
 
     row.text = page.text || "";
-    if (!row.editing) renderText(refs.content, page);
+    // while a page is (re)transcribed, show its progress instead of the previous text
+    if (!row.editing) renderText(refs.content, active ? { status: page.status } : page);
     refs.num.textContent = `Page ${page.num}${page.edited ? " · edited" : ""}`;
   }
 
@@ -246,7 +327,7 @@
     };
     if (page.width && page.height) refs.frame.style.aspectRatio = `${page.width} / ${page.height}`;
     refs.img.alt = `Handwritten page ${page.num}`;
-    const row = { el, refs, editing: false, text: "" };
+    const row = { el, refs, editing: false, text: "", status: page.status, retrying: false };
 
     refs.img.addEventListener("click", () => {
       el.classList.toggle("zoom");
@@ -277,9 +358,19 @@
     refs.retry.addEventListener("click", async () => {
       if (row.editing) setEditing(row, false);
       refs.retry.disabled = true;
-      const res = await fetch(`api/jobs/${jobId}/pages/${page.num}/retry`, { method: "POST" });
-      if (res.ok) updatePage(await res.json());
-      else refs.retry.disabled = false;
+      row.retrying = true;
+      try {
+        const res = await fetch(`api/jobs/${jobId}/pages/${page.num}/retry`, { method: "POST" });
+        if (!res.ok) throw new Error();
+        const queued = await res.json();
+        // live events may already have moved the page on; only apply this reply if they haven't
+        if (row.status !== "queued" && row.status !== "running" && row.retrying) updatePage(queued);
+        listen(jobId);  // reopen the live stream if it was closed because the job had finished
+      } catch (_) {
+        row.retrying = false;
+        refs.retry.disabled = false;
+        flash(refs.retry, "Retry failed");
+      }
     });
 
     // keep rows in page order even if events arrive out of order

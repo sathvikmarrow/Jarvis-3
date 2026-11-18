@@ -12,7 +12,7 @@ import base64
 import hashlib
 import re
 from dataclasses import dataclass
-from typing import Optional
+from typing import List, Optional
 
 import anthropic
 import httpx
@@ -21,7 +21,7 @@ from openai import AsyncOpenAI
 
 from .config import Settings
 from .preprocess import image_mime
-from .prompt import SYSTEM_PROMPT
+from .prompt import PROOFREAD_PROMPT, SYSTEM_PROMPT
 
 # Same key for every page, so OpenAI routes our requests to the machines that already hold the cached
 # system prompt. It changes whenever the prompt changes, so an old cache is never reused by mistake.
@@ -57,6 +57,15 @@ class LLMProvider:
     async def transcribe(self, image_jpeg: bytes, user_text: str) -> LLMResult:
         raise NotImplementedError
 
+    async def proofread(self, images: List[bytes], user_text: str) -> Optional[LLMResult]:
+        """Spelling check against zoomed page tiles; the result text is JSON. None: not supported here."""
+        return None
+
+    async def check_key(self) -> None:
+        """A free call that proves the API key works. Raises PermanentLLMError if the key is refused,
+        TransientLLMError if the provider could not be reached."""
+        return None
+
 
 class OpenAICompatibleProvider(LLMProvider):
     """Works for OpenAI and for vLLM's OpenAI-compatible server (switch base_url)."""
@@ -72,21 +81,32 @@ class OpenAICompatibleProvider(LLMProvider):
             max_retries=0,  # retries are handled by the worker so they are visible per page
         )
 
+    async def check_key(self) -> None:
+        try:
+            await self.client.models.list()
+        except (openai.AuthenticationError, openai.PermissionDeniedError) as exc:
+            raise PermanentLLMError("The API key was refused. Check that it is copied completely and still active.") from exc
+        except openai.APIError as exc:
+            raise TransientLLMError(f"Could not reach the API to check the key: {exc}") from exc
+
     async def transcribe(self, image_jpeg: bytes, user_text: str) -> LLMResult:
-        data_url = f"data:{image_mime(image_jpeg)};base64," + base64.b64encode(image_jpeg).decode("ascii")
-        kwargs = {
-            "model": self.model,
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": user_text},
-                        {"type": "image_url", "image_url": {"url": data_url, "detail": self.settings.image_detail}},
-                    ],
-                },
-            ],
-        }
+        kwargs = self._request(SYSTEM_PROMPT, user_text, [image_jpeg])
+        if self.name == "openai":
+            kwargs["prompt_cache_key"] = PROMPT_CACHE_KEY
+        return await self._create(kwargs)
+
+    async def proofread(self, images: List[bytes], user_text: str) -> Optional[LLMResult]:
+        kwargs = self._request(PROOFREAD_PROMPT, user_text, images)
+        if self.name == "openai":
+            kwargs["response_format"] = {"type": "json_object"}
+        return await self._create(kwargs)
+
+    def _request(self, system: str, user_text: str, images: List[bytes]) -> dict:
+        content = [{"type": "text", "text": user_text}]
+        for image in images:
+            data_url = f"data:{image_mime(image)};base64," + base64.b64encode(image).decode("ascii")
+            content.append({"type": "image_url", "image_url": {"url": data_url, "detail": self.settings.image_detail}})
+        kwargs = {"model": self.model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}]}
         if self.settings.temperature is not None:
             kwargs["temperature"] = self.settings.temperature
         if self.settings.reasoning_effort:
@@ -94,9 +114,9 @@ class OpenAICompatibleProvider(LLMProvider):
         # OpenAI's newer models only accept max_completion_tokens; vLLM accepts max_tokens everywhere.
         token_param = "max_completion_tokens" if self.name == "openai" else "max_tokens"
         kwargs[token_param] = self.settings.max_output_tokens
-        if self.name == "openai":
-            kwargs["prompt_cache_key"] = PROMPT_CACHE_KEY
+        return kwargs
 
+    async def _create(self, kwargs: dict) -> LLMResult:
         try:
             response = await self.client.chat.completions.create(**kwargs)
         except openai.RateLimitError as exc:
@@ -158,13 +178,24 @@ class GeminiProvider(LLMProvider):
             timeout=httpx.Timeout(settings.request_timeout_s, connect=20),
         )
 
+    async def check_key(self) -> None:
+        base = (self.settings.llm_base_url or GEMINI_BASE_URL).rstrip("/")
+        try:
+            response = await self.client.get(f"{base}/models", params={"pageSize": 1})
+        except httpx.HTTPError as exc:
+            raise TransientLLMError(f"Could not reach Gemini to check the key: {exc}") from exc
+        if response.status_code in (400, 401, 403):
+            raise PermanentLLMError("The API key was refused. Check that it is copied completely and still active.")
+        if response.status_code >= 300:
+            raise TransientLLMError(f"Gemini answered HTTP {response.status_code} while checking the key")
+
     async def transcribe(self, image_jpeg: bytes, user_text: str) -> LLMResult:
         config = {"maxOutputTokens": self.settings.max_output_tokens}
         if self.settings.temperature is not None:
             config["temperature"] = self.settings.temperature
         if self.settings.reasoning_effort:
             config["thinkingConfig"] = {"thinkingLevel": self.settings.reasoning_effort}
-        if self.settings.image_detail == "high":
+        if self.settings.image_detail in ("high", "original"):
             config["mediaResolution"] = "MEDIA_RESOLUTION_HIGH"
         body = {
             "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
@@ -255,6 +286,14 @@ class ClaudeProvider(LLMProvider):
             timeout=settings.request_timeout_s,
             max_retries=0,  # retries are handled by the worker so they are visible per page
         )
+
+    async def check_key(self) -> None:
+        try:
+            await self.client.models.list(limit=1)
+        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as exc:
+            raise PermanentLLMError("The API key was refused. Check that it is copied completely and still active.") from exc
+        except anthropic.APIError as exc:
+            raise TransientLLMError(f"Could not reach Claude to check the key: {exc}") from exc
 
     async def transcribe(self, image_jpeg: bytes, user_text: str) -> LLMResult:
         kwargs = {

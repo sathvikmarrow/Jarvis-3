@@ -54,6 +54,22 @@ def split_vertically(image_bytes: bytes, jpeg_quality: int) -> Tuple[bytes, byte
     return encode_image(top, image_format, jpeg_quality), encode_image(bottom, image_format, jpeg_quality)
 
 
+def render_tiles(pdf_path: Path, index: int, dpi: int, jpeg_quality: int) -> List[bytes]:
+    """Four overlapping quarters of the page (top-left, top-right, bottom-left, bottom-right) at a high DPI.
+    The ink is vector, so these are genuinely sharper than the page image, not an upscale of it."""
+    tiles = []
+    with fitz.open(pdf_path) as doc:
+        page = doc.load_page(index)
+        r = page.rect
+        for ty in (0, 1):
+            for tx in (0, 1):
+                clip = fitz.Rect(r.x0 + r.width * 0.46 * tx, r.y0 + r.height * 0.46 * ty,
+                                 r.x0 + r.width * (0.54 + 0.46 * tx), r.y0 + r.height * (0.54 + 0.46 * ty))
+                pix = page.get_pixmap(dpi=dpi, clip=clip, alpha=False, annots=True)
+                tiles.append(encode_image(Image.frombytes("RGB", (pix.width, pix.height), pix.samples), "jpeg", jpeg_quality))
+    return tiles
+
+
 def _clean_text_layer(text: str) -> str:
     lines = [re.sub(r"\s+", " ", line).strip() for line in text.splitlines()]
     return "\n".join(line for line in lines if line)
