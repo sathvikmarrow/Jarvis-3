@@ -496,50 +496,32 @@ def test_long_text_flows_into_columns_without_shrinking():
         assert "(continued)" in doc[2].get_text()
 
 
-def test_app_starts_without_a_key_and_saves_the_one_entered(tmp_path, monkeypatch):
-    """The packaged app ships with no key: it asks for one, checks it, saves it privately and uses it at once."""
-    import stat
-
+def test_api_key_can_only_be_set_on_the_server(tmp_path, monkeypatch):
+    """The key comes only from .env / the environment. The website can neither read nor change it."""
     from app import config
-    from app.llm import OpenAICompatibleProvider, PermanentLLMError
 
     settings = make_settings(tmp_path, llm_provider="openai", llm_api_key="EMPTY")
     pdf = make_pdf(tmp_path / "k.pdf", ["Origin : Tubercle"])
-    app = create_app(settings)
-    fake_key = "sk-test-0000-abcd"
-    accepted = {"ok": False}
-
-    async def fake_check(self):
-        if not accepted["ok"]:
-            raise PermanentLLMError("The API key was refused.")
-
-    monkeypatch.setattr(OpenAICompatibleProvider, "check_key", fake_check)
-
-    with TestClient(app) as client:
+    with TestClient(create_app(settings)) as client:
         info = client.get("/api/info").json()
-        assert info["needs_key"] is True and info["key_hint"] is None
+        assert info["needs_key"] is True and "key_hint" not in info
         upload = client.post("/api/jobs", files={"file": ("k.pdf", pdf.read_bytes(), "application/pdf")})
-        assert upload.status_code == 400 and "API key" in upload.json()["detail"]
+        assert upload.status_code == 503 and "administrator" in upload.json()["detail"]
+        # no endpoint accepts a key from the browser
+        assert client.post("/api/key", json={"key": "sk-test-0000-abcd"}).status_code in (404, 405)
+        assert client.get("/api/info").json()["needs_key"] is True
 
-        assert client.post("/api/key", json={"key": "not-a-key"}).status_code == 400
-        refused = client.post("/api/key", json={"key": fake_key})
-        assert refused.status_code == 400 and not config.key_file(settings.data_dir).exists()
-
-        accepted["ok"] = True
-        saved = client.post("/api/key", json={"key": f"  {fake_key}\n"})
-        assert saved.status_code == 200, saved.text
-        assert saved.json()["needs_key"] is False and saved.json()["key_hint"] == "abcd"
-        assert fake_key not in saved.text and fake_key not in client.get("/api/info").text
-        assert client.post("/api/quit").status_code == 404  # only the Mac app can stop the server
-
-    path = config.key_file(settings.data_dir)
-    assert path.read_text() == fake_key
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
-
-    # next launch: no key in the environment, the saved one is used
+    # a key file left in the data folder (old desktop-app behaviour) is ignored
+    (settings.data_dir.parent / "api_key").write_text("sk-test-0000-abcd")
     for name in ("LLM_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("DATA_DIR", str(settings.data_dir))
     monkeypatch.setenv("LLM_PROVIDER", "auto")
-    reloaded = config.load_settings()
-    assert reloaded.llm_api_key == fake_key and reloaded.llm_provider == "openai" and not reloaded.needs_key
+    assert config.load_settings().needs_key
+
+    # set on the server, it is used, and its value never reaches the browser
+    fake_key = "sk-test-0000-wxyz"
+    monkeypatch.setenv("LLM_API_KEY", fake_key)
+    with TestClient(create_app(config.load_settings())) as client:
+        info = client.get("/api/info")
+        assert info.json()["needs_key"] is False and fake_key not in info.text and "wxyz" not in info.text

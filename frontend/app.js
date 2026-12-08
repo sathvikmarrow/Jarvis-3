@@ -22,70 +22,12 @@
 
   fetch("api/info").then((r) => r.json()).then(applyInfo).catch(() => {});
 
-  // ---------- API key and quit (the key itself never comes back from the server) ----------
-
-  const keyDialog = $("key-dialog");
-  let needsKey = false;
+  // ---------- server info (the API key is set on the server only and never sent to the browser) ----------
 
   function applyInfo(info) {
     $("drop-sub").textContent = `PDF only, up to ${info.max_upload_mb} MB`;
-    needsKey = info.needs_key;
-    const keyBtn = $("key-btn");
-    keyBtn.hidden = false;
-    keyBtn.textContent = info.needs_key ? "Add API key" : `API key ····${info.key_hint}`;
-    $("quit-btn").hidden = !info.can_quit;
-    if (needsKey) openKeyDialog();
+    if (info.needs_key) showUploadError("The server has no API key set. Ask the administrator to add LLM_API_KEY to .env.");
   }
-
-  function openKeyDialog() {
-    $("key-error").hidden = true;
-    $("key-input").value = "";
-    $("key-cancel").hidden = needsKey;  // the first key is required
-    const current = $("key-current");
-    current.hidden = needsKey;
-    current.textContent = needsKey ? "" : `A key ending in ${$("key-btn").textContent.slice(-4)} is saved. A new key replaces it.`;
-    if (!keyDialog.open) keyDialog.showModal();
-    $("key-input").focus();
-  }
-
-  $("key-btn").addEventListener("click", openKeyDialog);
-  $("key-cancel").addEventListener("click", () => keyDialog.close());
-  keyDialog.addEventListener("cancel", (e) => { if (needsKey) e.preventDefault(); });
-  $("key-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const key = $("key-input").value.trim();
-    const err = $("key-error");
-    err.hidden = true;
-    if (!key) { err.textContent = "Paste your API key first."; err.hidden = false; return; }
-    const btn = $("key-save");
-    btn.disabled = true;
-    btn.textContent = "Checking key…";
-    try {
-      const res = await fetch("api/key", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }),
-      });
-      const body = await res.json().catch(() => null);
-      if (!res.ok) throw new Error((body && body.detail) || `Could not save the key (HTTP ${res.status}).`);
-      $("key-input").value = "";
-      keyDialog.close();
-      applyInfo(body);
-    } catch (ex) {
-      err.textContent = ex.message;
-      err.hidden = false;
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "Save key";
-    }
-  });
-
-  $("quit-btn").addEventListener("click", async () => {
-    if (!confirm("Quit Notes Transcriber? Pages still being transcribed will continue the next time you open it.")) return;
-    closeEvents();
-    try { await fetch("api/quit", { method: "POST" }); } catch (_) { /* already stopped */ }
-    document.querySelector("main").hidden = true;
-    document.querySelector(".topbar-actions").hidden = true;
-    $("quit-view").hidden = false;
-  });
 
   window.addEventListener("hashchange", route);
   route();
@@ -141,7 +83,6 @@
         location.hash = `job=${body.job_id}`;
       } else {
         showUploadError((body && body.detail) || `Upload failed (HTTP ${xhr.status}).`);
-        if (xhr.status === 400 && body && /API key/.test(body.detail || "")) { needsKey = true; openKeyDialog(); }
       }
     };
     xhr.onerror = () => { fileInput.value = ""; showUploadError("Upload failed. Is the server running?"); };

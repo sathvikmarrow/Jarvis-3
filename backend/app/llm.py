@@ -61,11 +61,6 @@ class LLMProvider:
         """Spelling check against zoomed page tiles; the result text is JSON. None: not supported here."""
         return None
 
-    async def check_key(self) -> None:
-        """A free call that proves the API key works. Raises PermanentLLMError if the key is refused,
-        TransientLLMError if the provider could not be reached."""
-        return None
-
 
 class OpenAICompatibleProvider(LLMProvider):
     """Works for OpenAI and for vLLM's OpenAI-compatible server (switch base_url)."""
@@ -80,14 +75,6 @@ class OpenAICompatibleProvider(LLMProvider):
             timeout=settings.request_timeout_s,
             max_retries=0,  # retries are handled by the worker so they are visible per page
         )
-
-    async def check_key(self) -> None:
-        try:
-            await self.client.models.list()
-        except (openai.AuthenticationError, openai.PermissionDeniedError) as exc:
-            raise PermanentLLMError("The API key was refused. Check that it is copied completely and still active.") from exc
-        except openai.APIError as exc:
-            raise TransientLLMError(f"Could not reach the API to check the key: {exc}") from exc
 
     async def transcribe(self, image_jpeg: bytes, user_text: str) -> LLMResult:
         kwargs = self._request(SYSTEM_PROMPT, user_text, [image_jpeg])
@@ -177,17 +164,6 @@ class GeminiProvider(LLMProvider):
             headers={"x-goog-api-key": settings.llm_api_key},
             timeout=httpx.Timeout(settings.request_timeout_s, connect=20),
         )
-
-    async def check_key(self) -> None:
-        base = (self.settings.llm_base_url or GEMINI_BASE_URL).rstrip("/")
-        try:
-            response = await self.client.get(f"{base}/models", params={"pageSize": 1})
-        except httpx.HTTPError as exc:
-            raise TransientLLMError(f"Could not reach Gemini to check the key: {exc}") from exc
-        if response.status_code in (400, 401, 403):
-            raise PermanentLLMError("The API key was refused. Check that it is copied completely and still active.")
-        if response.status_code >= 300:
-            raise TransientLLMError(f"Gemini answered HTTP {response.status_code} while checking the key")
 
     async def transcribe(self, image_jpeg: bytes, user_text: str) -> LLMResult:
         config = {"maxOutputTokens": self.settings.max_output_tokens}
@@ -286,14 +262,6 @@ class ClaudeProvider(LLMProvider):
             timeout=settings.request_timeout_s,
             max_retries=0,  # retries are handled by the worker so they are visible per page
         )
-
-    async def check_key(self) -> None:
-        try:
-            await self.client.models.list(limit=1)
-        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as exc:
-            raise PermanentLLMError("The API key was refused. Check that it is copied completely and still active.") from exc
-        except anthropic.APIError as exc:
-            raise TransientLLMError(f"Could not reach Claude to check the key: {exc}") from exc
 
     async def transcribe(self, image_jpeg: bytes, user_text: str) -> LLMResult:
         kwargs = {

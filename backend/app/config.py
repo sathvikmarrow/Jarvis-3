@@ -9,10 +9,7 @@ from typing import Optional
 from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-# The packaged Mac app sets TRANSCRIBER_HOME (its folder in Application Support) and never reads a .env file.
-PACKAGED = bool(os.environ.get("TRANSCRIBER_HOME", "").strip())
-if not PACKAGED:
-    load_dotenv(PROJECT_ROOT / ".env")
+load_dotenv(PROJECT_ROOT / ".env")
 
 
 def _int(name: str, default: int) -> int:
@@ -43,28 +40,6 @@ DEFAULT_MODELS = {
     "vllm": "Qwen/Qwen2.5-VL-7B-Instruct",
     "mock": "mock",
 }
-
-
-def key_file(data_dir: Path) -> Path:
-    """Where a key entered in the app is saved: next to the jobs folder, readable only by this user."""
-    return data_dir.parent / "api_key"
-
-
-def read_saved_key(data_dir: Path) -> str:
-    try:
-        return key_file(data_dir).read_text(encoding="utf-8").strip()
-    except OSError:
-        return ""
-
-
-def save_key(data_dir: Path, api_key: str) -> None:
-    path = key_file(data_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(api_key)
-    os.replace(tmp, path)
 
 
 def model_for(provider: str) -> str:
@@ -127,7 +102,7 @@ class Settings:
 
     @property
     def needs_key(self) -> bool:
-        """True until an API key is set (in .env or entered in the app). Uploads wait for it."""
+        """True when the server has no API key (set only in .env or the environment). Uploads are refused."""
         return self.llm_provider in ("openai", "gemini", "claude") and self.llm_api_key in ("", "EMPTY")
 
 
@@ -140,7 +115,7 @@ def load_settings() -> Settings:
             if os.environ.get(name, "").strip()
         ),
         "",
-    ) or read_saved_key(data_dir) or "EMPTY"
+    ) or "EMPTY"
     provider = os.environ.get("LLM_PROVIDER", "auto").strip().lower() or "auto"
     provider = {"anthropic": "claude", "google": "gemini"}.get(provider, provider)
     if provider == "auto":

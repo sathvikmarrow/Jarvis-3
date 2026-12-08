@@ -213,19 +213,3 @@ main { max-width: 1440px; margin: 0 auto; padding: 0 24px 64px; }
   .upload-view h1 { font-size: 24px; }
 }
 
-/* API key dialog, top-bar buttons and the "app stopped" page (the Mac app has no window to close) */
-.topbar-actions { display: flex; gap: 8px; }
-.btn-topbar { background: transparent; color: var(--white); border-color: rgba(255, 255, 255, 0.35); }
-.btn-topbar:hover { border-color: var(--white); }
-.key-dialog { width: min(460px, calc(100vw - 32px)); padding: 0; border: 1px solid var(--line); border-radius: 14px; color: var(--ink); }
-.key-dialog::backdrop { background: rgba(5, 20, 19, 0.55); }
-.key-dialog form { padding: 24px; }
-.key-dialog h2 { margin: 0 0 8px; font-size: 18px; }
-.key-text { margin: 0 0 16px; color: var(--ink-2); font-size: 14px; line-height: 1.5; }
-.key-label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
-.key-input { width: 100%; box-sizing: border-box; height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 8px; font: inherit; font-family: "JetBrains Mono", monospace; font-size: 13px; }
-.key-input:focus { outline: 2px solid var(--teal-500); outline-offset: 1px; border-color: var(--teal-500); }
-.key-note { margin: 8px 0 0; color: var(--ink-3); font-size: 13px; }
-.key-dialog .error-msg { margin: 10px 0 0; }
-.key-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
-.quit-view { max-width: 640px; margin: 96px auto; padding: 0 24px; text-align: center; }
